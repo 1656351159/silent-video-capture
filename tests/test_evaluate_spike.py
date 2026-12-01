@@ -1,0 +1,85 @@
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import evaluate_spike as es
+
+
+def _ok_row(key, is_hd=True, size_mb=15.0, dropped_pct=1.0, w=1920, h=1080, stalled=False, ok=True):
+    return {
+        "lesson_key": key,
+        "is_1080p": is_hd,
+        "ok": ok,
+        "duration_sec": 120.0,
+        "size_mb": size_mb,
+        "dropped_pct": dropped_pct,
+        "stalled": stalled,
+        "width": w,
+        "height": h,
+    }
+
+
+SAMPLE_KEYS = [f"course_a_L0{i}" for i in range(1, 7)]
+
+
+def test_spike_6_way_healthy_approves_6_slots():
+    rows = [
+        _ok_row("course_a_L01", True, 14.0),
+        _ok_row("course_a_L02", True, 10.0, w=720, h=1280),
+        _ok_row("course_b_L01", True, 15.0),
+        _ok_row("course_b_L02", True, 15.0),
+        _ok_row("course_c_L01", False, 10.0, w=1280, h=720),
+        _ok_row("course_c_L02", False, 10.0, w=1280, h=720),
+    ]
+    res = es.evaluate_spike(rows, primary_free_gb=32.0, staging_free_gb=45.0, hours_hd=40.0, hours_sd=8.0)
+    assert res["go"] is True
+    assert res["recommended_slots"] == 6
+    assert res["primary_drive_ok"] is True
+    assert res["calibrated_1080p_bps"] == 1_200_000
+    assert res["calibrated_720p_bps"] == 900_000
+
+
+def test_spike_high_drop_rate_falls_back_to_4_slots():
+    rows = [_ok_row(k, is_hd=(i < 4), dropped_pct=7.5) for i, k in enumerate(SAMPLE_KEYS)]
+    res = es.evaluate_spike(rows, primary_free_gb=32.0, staging_free_gb=45.0, hours_hd=40.0, hours_sd=8.0)
+    assert res["go"] is True
+    assert res["recommended_slots"] == 4
+
+
+def test_spike_disk_shortage_flagged_and_bitrate_calibrated():
+    rows = [_ok_row(k, is_hd=(i < 4), size_mb=30.0) for i, k in enumerate(SAMPLE_KEYS)]
+    res = es.evaluate_spike(rows, primary_free_gb=25.0, staging_free_gb=45.0, hours_hd=40.0, hours_sd=8.0)
+    assert res["primary_drive_ok"] is False
+    assert 800_000 <= res["calibrated_1080p_bps"] < 1_200_000
+    assert 650_000 <= res["calibrated_720p_bps"] < 900_000
+
+
+def test_spike_no_go_when_staging_critically_low_or_all_failed():
+    rows = [_ok_row(k, ok=False) for k in SAMPLE_KEYS]
+    res = es.evaluate_spike(rows, primary_free_gb=32.0, staging_free_gb=4.0, hours_hd=10.0, hours_sd=2.0)
+    assert res["go"] is False
+
+
+def test_summarize_progress_hours_splits_hd_sd_and_skips_undated(tmp_path):
+    prog = tmp_path / "video_progress.json"
+    prog.write_text(
+        json.dumps(
+            {
+                "lessons": {
+                    "hd1": {"duration_sec": 3600.0, "expected_width": 1920, "expected_height": 1080, "status": "pending"},
+                    "hd_done": {"duration_sec": 7200.0, "expected_width": 1920, "expected_height": 1080, "status": "done"},
+                    "sd1": {"duration_sec": 1800.0, "expected_width": 1280, "expected_height": 720, "status": "pending"},
+                    "undated": {"duration_sec": 0.0, "expected_width": 1920, "expected_height": 1080, "status": "pending"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    hours_hd, hours_sd = es.summarize_progress_hours(prog)
+    assert hours_hd == 1.0
+    assert hours_sd == 0.5
