@@ -1,0 +1,25 @@
+# Local personal configuration & private manifests (NEVER commit)
+config.local.json
+*.local.json
+local/
+
+# Runtime state, staging & captured media
+video_progress.json
+slot_pages.json
+_staging/
+output/
+overflow/
+*.webm
+*.mp4
+*.tmp
+*.moving
+stop.flag
+
+# Python & test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+Thumbs.db

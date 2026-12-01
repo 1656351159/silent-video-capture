@@ -1,0 +1,24 @@
+{
+  "host": "127.0.0.1",
+  "port": 18765,
+  "primary_root": "./output",
+  "overflow_root": null,
+  "staging_dir": "./_staging",
+  "progress_path": "./video_progress.json",
+  "slots_map_path": "./slot_pages.json",
+  "video_subdir": "videos",
+  "allowed_roots": [
+    "./_staging"
+  ],
+  "forbidden_path_segments": [],
+  "cors_origins": [
+    "https://lms.example.com"
+  ],
+  "sink_pattern": "virtual|cable|vb-audio|blackhole|uu",
+  "origin_sink_ids": {},
+  "min_free_gb": 5.0,
+  "primary_reserve_gb": 3.0,
+  "max_retries": 2,
+  "chrome_exe": null,
+  "ffmpeg_path": null
+}

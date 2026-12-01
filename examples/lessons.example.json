@@ -1,0 +1,37 @@
+{
+  "lessons": [
+    {
+      "lesson_key": "course_a_L01",
+      "course": "course_a",
+      "course_dir": "CourseA_Fundamentals",
+      "out_name": "01_Introduction.mp4",
+      "url": "https://lms.example.com/courses/a/lessons/01",
+      "duration_sec": 3600.0,
+      "expected_width": 1920,
+      "expected_height": 1080,
+      "slides": [
+        { "start_sec": 10.0, "end_sec": 600.0 },
+        { "start_sec": 600.0, "end_sec": 1800.0 },
+        { "start_sec": 1800.0, "end_sec": 3550.0 }
+      ]
+    },
+    {
+      "lesson_key": "course_b_L01",
+      "course": "course_b",
+      "course_dir": "CourseB_Practice",
+      "out_name": "01_DirectVideo.mp4",
+      "url": "https://lms.example.com/courses/b/video/01",
+      "duration_sec": 1200.0,
+      "expected_width": 1280,
+      "expected_height": 720,
+      "stop_before_end_sec": 0.8
+    },
+    {
+      "lesson_key": "course_c_L01",
+      "course": "course_c",
+      "course_dir": "CourseC_Undated",
+      "out_name": "01_Workshop.mp4",
+      "url": "https://lms.example.com/courses/c/lessons/01"
+    }
+  ]
+}
