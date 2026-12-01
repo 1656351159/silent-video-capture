@@ -493,3 +493,139 @@ setTimeout(() => {{
 """
     out = _run_node(script)
     assert out["sinkError"] and "unplugged" in out["sinkError"].lower()
+
+
+def test_combined_xgplayer_init_and_recorder_reuses_mes_and_recovers_explicit_sink_and_blocks_reset():
+    xg_path = str(XG_JS).replace("\\", "\\\\")
+    rec_path = str(REC_JS).replace("\\", "\\\\")
+    script = f"""
+const fs = require("fs");
+const {{ startVideoCapture }} = require("{rec_path}");
+let mesCalls = 0;
+let playCalls = 0;
+let setSinkCalls = [];
+const fakeVideo = {{
+  videoWidth: 1280, videoHeight: 720, duration: 100, currentTime: 0, playbackRate: 1, paused: true, muted: true, volume: 1,
+  play: async () => {{ playCalls++; fakeVideo.paused = false; }},
+  pause: () => {{ fakeVideo.paused = true; }},
+  captureStream: () => ({{ getVideoTracks: () => [{{ kind: 'video', stop: () => {{}} }}] }}),
+  getVideoPlaybackQuality: () => ({{ totalVideoFrames: 50, droppedVideoFrames: 0 }}),
+  addEventListener: () => {{}},
+}};
+class BaseAC {{
+  constructor() {{ this.state = 'running'; this.sinkId = ''; }}
+  async suspend() {{ this.state = 'suspended'; }}
+  async resume() {{ this.state = 'running'; }}
+  async setSinkId(id) {{ setSinkCalls.push(id); this.sinkId = id; }}
+  createMediaElementSource(el) {{
+    mesCalls++;
+    if (mesCalls > 1) throw new Error("InvalidStateError: HTMLMediaElement already connected");
+    return {{ el, connect: () => {{}} }};
+  }}
+  createGain() {{ return {{ gain: {{ value: 1 }}, connect: () => {{}} }}; }}
+  createMediaStreamDestination() {{ return {{ stream: {{ getAudioTracks: () => [{{ kind: 'audio' }}] }} }}; }}
+  get destination() {{ return {{}}; }}
+}}
+global.window = {{ location: {{ href: "https://lms.example.com/lesson/1" }}, AudioContext: BaseAC, webkitAudioContext: BaseAC }};
+global.document = {{
+  body: {{ innerText: "Lesson" }}, head: {{ appendChild: () => {{}} }},
+  getElementById: () => null, createElement: () => ({{ id: '', textContent: '' }}),
+  querySelector: (s) => s === 'video' ? fakeVideo : null, querySelectorAll: () => [fakeVideo],
+}};
+Object.defineProperty(globalThis, 'navigator', {{
+  configurable: true,
+  value: {{ mediaDevices: {{ enumerateDevices: async () => [{{ kind: 'audiooutput', label: '', deviceId: '' }}] }} }}
+}});
+global.MediaStream = class {{ constructor(t) {{ this.t = t; }} }};
+global.MediaRecorder = class {{
+  static isTypeSupported() {{ return true; }}
+  constructor() {{ this.state = 'inactive'; }}
+  start() {{ this.state = 'recording'; }}
+  stop() {{ this.state = 'inactive'; }}
+}};
+global.fetch = async () => ({{ ok: true, json: async () => ({{ ok: true }}) }});
+
+eval(fs.readFileSync("{xg_path}", "utf8"));
+global.AudioContext = global.window.AudioContext;
+
+(async () => {{
+  // Player creates AudioContext & MediaElementSource while enumerateDevices() has empty labels (initial fail-closed)
+  const playerCtx = new global.window.AudioContext();
+  playerCtx.createMediaElementSource(fakeVideo);
+  await new Promise(r => setTimeout(r, 20));
+  const initialErr = playerCtx.__sinkError;
+
+  // Attempt by page code to reset sink back to default must be rejected
+  let resetRejected = false;
+  try {{ await playerCtx.setSinkId("default"); }} catch (_) {{ resetRejected = true; }}
+
+  // startVideoCapture called with explicit sinkId WITHOUT isType3/reuseExistingAudioNode must reuse existing mes AND recover
+  const res = await startVideoCapture({{
+    slot: 1, lessonKey: "course_b_L01", serverUrl: "http://127.0.0.1:18765",
+    stagingPath: "/tmp/b1.webm", sinkId: "explicit-virt-99", heartbeatMs: 999999, retryDelaysMs: [1]
+  }});
+  const snap = {{ initialErr, resetRejected, res, mesCalls, playCalls, setSinkCalls, sinkBound: playerCtx.__sinkBound, ctxState: playerCtx.state }};
+  if (global.window.__activeCapture) global.window.__activeCapture.stopCapture();
+  console.log(JSON.stringify(snap));
+}})();
+"""
+    out = _run_node(script)
+    assert out["initialErr"]
+    assert out["resetRejected"] is True
+    assert out["res"]["started"] is True, out
+    assert out["mesCalls"] == 1
+    assert out["playCalls"] == 1
+    assert out["sinkBound"] == "explicit-virt-99"
+    assert out["ctxState"] == "running"
+
+
+def test_injector_play_failure_does_not_emit_spurious_done():
+    rec_path = str(REC_JS).replace("\\", "\\\\")
+    script = f"""
+const {{ startVideoCapture }} = require("{rec_path}");
+const fetchUrls = [];
+const fakeVideo = {{
+  videoWidth: 1280, videoHeight: 720, duration: 100, currentTime: 0, playbackRate: 1, paused: true, muted: true, volume: 1,
+  play: async () => {{ throw new Error("NotAllowedError: autoplay blocked"); }},
+  pause: () => {{}},
+  captureStream: () => ({{ getVideoTracks: () => [{{ kind: 'video', stop: () => {{}} }}] }}),
+  getVideoPlaybackQuality: () => ({{ totalVideoFrames: 0, droppedVideoFrames: 0 }}),
+  addEventListener: () => {{}},
+}};
+global.window = {{ location: {{ href: "https://lms.example.com/lesson/1" }} }};
+global.document = {{
+  body: {{ innerText: "Lesson" }}, head: {{ appendChild: () => {{}} }},
+  getElementById: () => null, createElement: () => ({{ id: '', textContent: '' }}),
+  querySelector: (s) => s === 'video' ? fakeVideo : null, querySelectorAll: () => [],
+}};
+Object.defineProperty(globalThis, 'navigator', {{ configurable: true, value: {{ mediaDevices: {{ enumerateDevices: async () => [] }} }} }});
+global.AudioContext = class {{
+  constructor() {{ this.state = 'running'; }}
+  async setSinkId(id) {{ this.sinkId = id; }}
+  createMediaElementSource() {{ return {{ connect: () => {{}} }}; }}
+  createGain() {{ return {{ gain: {{ value: 1 }}, connect: () => {{}} }}; }}
+  createMediaStreamDestination() {{ return {{ stream: {{ getAudioTracks: () => [{{ kind: 'audio' }}] }} }}; }}
+  get destination() {{ return {{}}; }}
+}};
+global.MediaStream = class {{ constructor(t) {{ this.t = t; }} }};
+global.MediaRecorder = class {{
+  static isTypeSupported() {{ return true; }}
+  constructor() {{ this.state = 'inactive'; }}
+  start() {{ this.state = 'recording'; }}
+  stop() {{ this.state = 'inactive'; if (this.onstop) this.onstop(); }}
+}};
+global.fetch = async (url) => {{ fetchUrls.push(url); return {{ ok: true, json: async () => ({{ ok: true }}) }}; }};
+
+(async () => {{
+  const res = await startVideoCapture({{
+    slot: 1, lessonKey: "course_a_L01", serverUrl: "http://127.0.0.1:18765",
+    stagingPath: "/tmp/a1.webm", sinkId: "virt-01", heartbeatMs: 999999, retryDelaysMs: [1]
+  }});
+  await new Promise(r => setTimeout(r, 30));
+  console.log(JSON.stringify({{ res, fetchUrls }}));
+}})();
+"""
+    out = _run_node(script)
+    assert out["res"]["started"] is False
+    assert "play_failed" in out["res"]["error"]
+    assert not any(u.endswith("/done") for u in out["fetchUrls"]), f"Spurious /done emitted: {out['fetchUrls']}"

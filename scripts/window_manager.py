@@ -6,19 +6,30 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
-TILE_PS1 = Path(__file__).resolve().parent / "tile_windows.ps1"
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import config_loader
+
+TILE_PS1 = SCRIPTS_DIR / "tile_windows.ps1"
 
 
-def find_chrome_exe(explicit: str | None = None) -> str:
-    """Resolve Chrome executable via explicit arg, env var, standard Windows dirs, or PATH."""
+def find_chrome_exe(explicit: str | None = None, config_path: str | Path | None = None) -> str:
+    """Resolve Chrome executable via explicit arg, env var, config file, standard Windows dirs, or PATH."""
     candidates: list[str] = []
     for raw in (explicit, os.environ.get("CHROME_EXE"), os.environ.get("CAPTURE_CHROME_EXE")):
         if raw:
             candidates.append(raw)
+
+    cfg_chrome = config_loader.load_config(config_path=config_path).get("chrome_exe")
+    if cfg_chrome:
+        candidates.append(str(cfg_chrome))
 
     for env_base in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
         base = os.environ.get(env_base)

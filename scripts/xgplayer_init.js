@@ -69,30 +69,50 @@
       } catch (_) {}
 
       this.__sinkReady = (async () => {
-        if (typeof this.setSinkId !== "function") {
-          this.__sinkError = "setSinkId_unsupported";
-          muteAndPauseAllMedia();
-          return false;
+        if (typeof super.setSinkId !== "function") {
+          if (!this.__sinkBound) {
+            this.__sinkError = "setSinkId_unsupported";
+            muteAndPauseAllMedia();
+          }
+          return Boolean(this.__sinkBound);
         }
         const targetSink = await resolveVirtualSink();
+        if (this.__sinkBound) return true;
         if (!isValidNonDefaultSinkId(targetSink)) {
           this.__sinkError = "virtual_sink_not_found_or_permission_denied";
           muteAndPauseAllMedia();
           return false;
         }
         try {
-          await this.setSinkId(targetSink);
-          this.__sinkBound = targetSink;
+          await super.setSinkId(targetSink);
+          if (!this.__sinkBound) {
+            this.__sinkBound = targetSink;
+          }
           if (typeof super.resume === "function") {
             await super.resume();
           }
           return true;
         } catch (err) {
+          if (this.__sinkBound) return true;
           this.__sinkError = err && err.message ? err.message : String(err);
           muteAndPauseAllMedia();
           return false;
         }
       })();
+    }
+
+    async setSinkId(id) {
+      if (!isValidNonDefaultSinkId(id)) {
+        throw new Error("Refusing AudioContext.setSinkId() with empty or default audio sink");
+      }
+      if (typeof super.setSinkId !== "function") {
+        throw new Error("setSinkId_unsupported");
+      }
+      const trimmed = id.trim();
+      await super.setSinkId(trimmed);
+      this.__sinkBound = trimmed;
+      this.__sinkError = null;
+      this.__sinkReady = Promise.resolve(true);
     }
 
     async resume() {

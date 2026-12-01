@@ -153,8 +153,7 @@
     const retryDelays = Array.isArray(cfg.retryDelaysMs) ? cfg.retryDelaysMs : [200, 600, 1500, 3000];
     const stopBeforeEndSec =
       cfg.stopBeforeEndSec !== undefined ? Number(cfg.stopBeforeEndSec) : cfg.isType3 ? 0.8 : 0;
-    const reuseAudioNode =
-      cfg.reuseExistingAudioNode !== undefined ? Boolean(cfg.reuseExistingAudioNode) : Boolean(cfg.isType3);
+    const reuseAudioNode = cfg.reuseExistingAudioNode !== false;
 
     if (detectAuthExpired(cfg)) {
       await postJsonWithRetry(
@@ -452,6 +451,7 @@
       hbTimer = setInterval(sendHb, hbMs);
       sendHb();
     } catch (err) {
+      finishing = true;
       if (hbTimer) {
         clearInterval(hbTimer);
         hbTimer = null;
@@ -460,6 +460,8 @@
         clearInterval(canvasTimer);
         canvasTimer = null;
       }
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
       try {
         if (recorder.state !== "inactive") recorder.stop();
       } catch (_) {}

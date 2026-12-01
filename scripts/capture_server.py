@@ -52,21 +52,25 @@ class CaptureServer(ThreadingHTTPServer):
         video_subdir: str = "",
         primary_reserve_gb: float = 3.0,
         ffmpeg_path: str | None = None,
+        staging_dir: str | None = None,
     ):
         self.progress_path = os.path.abspath(progress_path) if progress_path else None
         self.primary_root = os.path.abspath(primary_root)
         self.overflow_root = os.path.abspath(overflow_root) if overflow_root else None
+        self.staging_dir = os.path.abspath(staging_dir) if staging_dir else None
         self.video_subdir = video_subdir
         self.primary_reserve_gb = float(primary_reserve_gb)
         self.ffmpeg_path = ffmpeg_path
 
         roots = list(allowed_roots or [])
         if not roots:
-            if self.progress_path:
+            if self.staging_dir:
+                roots = [self.staging_dir]
+            elif self.progress_path:
                 roots = [os.path.dirname(self.progress_path)]
             else:
                 roots = [os.getcwd()]
-        self.allowed_roots = [os.path.abspath(r) for r in roots]
+        self.allowed_roots = [os.path.realpath(os.path.abspath(r)) for r in roots]
 
         self.forbidden_segments = {seg.strip().casefold() for seg in (forbidden_path_segments or []) if seg.strip()}
         self.cors_origins = {o.strip() for o in (cors_origins or []) if o.strip()}
@@ -101,12 +105,13 @@ class CaptureServer(ThreadingHTTPServer):
             heartbeat_monotonic=heartbeat_monotonic,
             recorded_duration=recorded_duration,
             ffmpeg_bin=self.ffmpeg_path,
+            forbidden_path_segments=self.forbidden_segments,
         )
 
     def safe_path(self, raw_path: str) -> str | None:
         if not raw_path:
             return None
-        ap = os.path.abspath(raw_path)
+        ap = os.path.realpath(os.path.abspath(raw_path))
         if self.forbidden_segments:
             parts_cf = {p.casefold() for p in Path(ap).parts}
             if parts_cf & self.forbidden_segments:
@@ -114,7 +119,8 @@ class CaptureServer(ThreadingHTTPServer):
         ap_cf = os.path.normcase(ap)
         for root in self.allowed_roots:
             r_cf = os.path.normcase(root)
-            if ap_cf == r_cf or ap_cf.startswith(r_cf + os.sep):
+            r_prefix = r_cf.rstrip(os.sep) + os.sep
+            if ap_cf == r_cf or ap_cf.startswith(r_prefix):
                 return ap
         return None
 
@@ -406,7 +412,7 @@ class CaptureServer(ThreadingHTTPServer):
                 for v in prog.get("lessons", {}).values():
                     st = v.get("status", "pending")
                     summary[st] = summary.get(st, 0) + 1
-            staging_anchor = self.allowed_roots[0] if self.allowed_roots else self.progress_path
+            staging_anchor = self.staging_dir or (self.allowed_roots[0] if self.allowed_roots else self.progress_path)
             return {
                 "ok": True,
                 "now": time.time(),
@@ -426,23 +432,31 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
+    def _origin_allowed(self, origin: str) -> bool:
+        if not origin:
+            return True
+        if "*" in self.server.cors_origins:
+            return True
+        local_default = f"http://127.0.0.1:{self.server.server_port}"
+        allowed_set = {"http://127.0.0.1", local_default, *self.server.cors_origins}
+        return origin in allowed_set
+
     def _cors(self) -> None:
         origin = self.headers.get("Origin", "")
         local_default = f"http://127.0.0.1:{self.server.server_port}"
+        origin_ok = self._origin_allowed(origin)
         if "*" in self.server.cors_origins:
             allowed = "*"
+        elif origin and origin_ok:
+            allowed = origin
         else:
-            allowed_set = {
-                "http://127.0.0.1",
-                local_default,
-                *self.server.cors_origins,
-            }
-            allowed = origin if origin in allowed_set else local_default
+            allowed = local_default
         self.send_header("Access-Control-Allow-Origin", allowed)
         self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Allow-Private-Network", "true")
+        if origin_ok:
+            self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def _send_json(self, code: int, obj: dict[str, Any]) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -470,6 +484,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
 
     def do_POST(self) -> None:
+        origin = self.headers.get("Origin", "")
+        if origin and not self._origin_allowed(origin):
+            self._send_json(403, {"ok": False, "error": "origin not allowed"})
+            return
+
         parsed = urlparse(self.path)
         route = parsed.path
 
@@ -494,7 +513,11 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         if route == "/slot_assign":
-            out = self.server.assign_slot(int(payload["slot"]), str(payload["lesson_key"]), str(payload["staging_path"]))
+            safe_staging = self.server.safe_path(str(payload.get("staging_path", "")))
+            if not safe_staging:
+                self._send_json(400, {"ok": False, "error": "invalid staging_path"})
+                return
+            out = self.server.assign_slot(int(payload["slot"]), str(payload["lesson_key"]), safe_staging)
             self._send_json(200, {"ok": True, "slot": out})
         elif route == "/slot_release":
             out = self.server.release_slot(
@@ -565,6 +588,7 @@ def main() -> None:
         video_subdir=cfg["video_subdir"],
         primary_reserve_gb=float(cfg["primary_reserve_gb"]),
         ffmpeg_path=cfg["ffmpeg_path"],
+        staging_dir=cfg["staging_dir"],
     )
     print(
         f"capture_server listening on {cfg['host']}:{cfg['port']} (progress={cfg['progress_path']})",

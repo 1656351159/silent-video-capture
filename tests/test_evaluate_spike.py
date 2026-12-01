@@ -83,3 +83,36 @@ def test_summarize_progress_hours_splits_hd_sd_and_skips_undated(tmp_path):
     hours_hd, hours_sd = es.summarize_progress_hours(prog)
     assert hours_hd == 1.0
     assert hours_sd == 0.5
+
+
+def test_evaluate_spike_infers_sd_from_dimensions_and_cli_loads_config_thresholds(tmp_path):
+    # Rows without explicit is_1080p/is_hd flags (like raw spike_done payloads)
+    rows = [
+        {"lesson_key": f"sd_{i}", "ok": True, "duration_sec": 120.0, "size_mb": 10.0, "dropped_pct": 0.5, "stalled": False, "width": 1280, "height": 720}
+        for i in range(6)
+    ]
+    res = es.evaluate_spike(rows, primary_free_gb=50.0, staging_free_gb=20.0, hours_hd=0.0, hours_sd=10.0)
+    assert res["mb_per_hour_720p"] == 300.0
+    assert res["extrapolated_gb"] == round(300.0 * 10.0 / 1024.0, 2)
+
+    # CLI respects min_free_gb from --config (set high to 25.0 -> go=False with staging_free_gb=20.0)
+    import subprocess
+    res_file = tmp_path / "spike.json"
+    res_file.write_text(json.dumps(rows), encoding="utf-8")
+    cfg_file = tmp_path / "cfg.json"
+    cfg_file.write_text(json.dumps({"min_free_gb": 25.0, "primary_reserve_gb": 3.0}), encoding="utf-8")
+    r = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS_DIR / "evaluate_spike.py"),
+            "--results", str(res_file),
+            "--primary-free-gb", "50.0",
+            "--staging-free-gb", "20.0",
+            "--hours-hd", "0", "--hours-sd", "10",
+            "--config", str(cfg_file),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert r.returncode == 1
+    assert json.loads(r.stdout)["go"] is False

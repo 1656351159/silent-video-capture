@@ -308,6 +308,14 @@ def _join_dest_dir(root: str, course_dir: str, subdir: str) -> str:
     return os.path.join(*parts)
 
 
+def _contains_forbidden_segment(path: str, forbidden: set[str]) -> bool:
+    if not forbidden:
+        return False
+    rp = os.path.realpath(os.path.abspath(path))
+    parts_cf = {p.casefold() for p in Path(rp).parts}
+    return bool(parts_cf & forbidden)
+
+
 def finalize_lesson(
     webm_path: str,
     lesson: dict[str, Any],
@@ -323,6 +331,7 @@ def finalize_lesson(
     delete_raw_on_pass: bool = True,
     recorded_duration: float | None = None,
     ffmpeg_bin: str | None = None,
+    forbidden_path_segments: list[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Remux staging .webm -> .mp4, verify all 5 QC checks, move to primary/overflow, clean up raw."""
     if not os.path.exists(webm_path):
@@ -397,9 +406,13 @@ def finalize_lesson(
             except OSError:
                 pass
 
+    forbidden_set = {seg.strip().casefold() for seg in (forbidden_path_segments or []) if seg and seg.strip()}
+
     def _deliver_to(dest_dir: str) -> str:
-        os.makedirs(dest_dir, exist_ok=True)
         dest_path = os.path.join(dest_dir, lesson["out_name"])
+        if _contains_forbidden_segment(dest_path, forbidden_set):
+            raise PermissionError(f"forbidden_path_segments blocked write to {dest_path}")
+        os.makedirs(dest_dir, exist_ok=True)
         dest_tmp = dest_path + ".moving"
         if os.path.exists(dest_tmp):
             os.remove(dest_tmp)
@@ -544,6 +557,7 @@ def main() -> None:
         min_free_gb=cfg["primary_reserve_gb"],
         recorded_duration=args.recorded_duration,
         ffmpeg_bin=cfg["ffmpeg_path"],
+        forbidden_path_segments=cfg["forbidden_path_segments"],
     )
     print(json.dumps(out, ensure_ascii=False, indent=2))
     sys.exit(0 if out["ok"] else 1)

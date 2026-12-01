@@ -296,3 +296,24 @@ def test_low_primary_disk_without_overflow_root_fails_cleanly_and_keeps_raw(tmp_
     assert "overflow_root" in " ".join(res["errors"]).lower()
     assert res["raw_deleted"] is False
     assert webm.exists()
+
+
+def test_finalize_blocks_forbidden_path_segments_on_output(tmp_path):
+    webm = tmp_path / "forbid_out.webm"
+    _make_webm(webm, "testsrc2=size=640x360:rate=15", "sine=frequency=440:sample_rate=48000", dur=10)
+    primary = tmp_path / "ProtectedVault" / "archive"
+    res = fv.finalize_lesson(
+        str(webm),
+        _lesson_stub(10.0),
+        recorded_width=640,
+        recorded_height=360,
+        primary_root=str(primary),
+        overflow_root=None,
+        min_size_bytes=50_000,
+        disk_free_fn=lambda _: 20 * 1024**3,
+        forbidden_path_segments=["protectedvault"],
+    )
+    assert res["ok"] is False
+    assert "forbidden" in " ".join(res["errors"]).lower()
+    assert res["raw_deleted"] is False
+    assert webm.exists()

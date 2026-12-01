@@ -7,6 +7,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import config_loader
+
 DEFAULT_1080P_BPS = 1_200_000
 DEFAULT_720P_BPS = 900_000
 MIN_1080P_BPS = 800_000
@@ -81,8 +87,15 @@ def evaluate_spike(
             f"Auto-fallback to 4 slots (all_6_ok={all_6_ok}, max_drop={worst_drop:.2f}%, any_stall={any_stall})"
         )
 
-    rows_hd = [r for r in ok_rows if r.get("is_1080p", r.get("is_hd", True))]
-    rows_sd = [r for r in ok_rows if not r.get("is_1080p", r.get("is_hd", True))]
+    def _is_hd_row(r: dict[str, Any]) -> bool:
+        if "is_1080p" in r:
+            return bool(r["is_1080p"])
+        if "is_hd" in r:
+            return bool(r["is_hd"])
+        return min(int(r.get("width") or 1920), int(r.get("height") or 1080)) >= 900
+
+    rows_hd = [r for r in ok_rows if _is_hd_row(r)]
+    rows_sd = [r for r in ok_rows if not _is_hd_row(r)]
     mb_h_hd = _avg_mb_per_hour(rows_hd) or 450.0
     mb_h_sd = _avg_mb_per_hour(rows_sd) or 350.0
     extrapolated_gb = round((mb_h_hd * hours_hd + mb_h_sd * hours_sd) / 1024.0, 2)
@@ -126,8 +139,10 @@ def main() -> None:
     ap.add_argument("--progress", default=None, help="Optional progress.json to auto-sum HD/SD hours")
     ap.add_argument("--hours-hd", type=float, default=None)
     ap.add_argument("--hours-sd", type=float, default=None)
+    ap.add_argument("--config", default=None)
     args = ap.parse_args()
 
+    cfg = config_loader.load_config(config_path=args.config)
     rows = json.loads(Path(args.results).read_text(encoding="utf-8"))
     if args.progress:
         hours_hd, hours_sd = summarize_progress_hours(args.progress)
@@ -141,6 +156,8 @@ def main() -> None:
         staging_free_gb=args.staging_free_gb,
         hours_hd=hours_hd,
         hours_sd=hours_sd,
+        primary_reserve_gb=float(cfg["primary_reserve_gb"]),
+        min_staging_gb=float(cfg["min_free_gb"]),
     )
     print(json.dumps(out, ensure_ascii=False, indent=2))
     sys.exit(0 if out["go"] else 1)

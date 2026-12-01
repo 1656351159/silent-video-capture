@@ -30,6 +30,15 @@ def test_find_chrome_exe_honors_env_and_fallback(monkeypatch, tmp_path):
     explicit_chrome.write_bytes(b"")
     assert wm.find_chrome_exe(str(explicit_chrome)) == str(explicit_chrome)
 
+    # Also honors chrome_exe from config_loader when env is unset
+    monkeypatch.delenv("CHROME_EXE", raising=False)
+    monkeypatch.delenv("CAPTURE_CHROME_EXE", raising=False)
+    cfg_chrome = tmp_path / "cfg_chrome.exe"
+    cfg_chrome.write_bytes(b"")
+    cfg_file = tmp_path / "cfg.json"
+    cfg_file.write_text(f'{{"chrome_exe": "{str(cfg_chrome).replace(chr(92), chr(92)*2)}"}}', encoding="utf-8")
+    assert wm.find_chrome_exe(config_path=cfg_file) == str(cfg_chrome)
+
 
 def test_compute_grid_6_and_4_zero_overlap_inside_bounds():
     for n in (6, 4, 2, 1):

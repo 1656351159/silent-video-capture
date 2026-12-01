@@ -482,3 +482,42 @@ def test_e2e_chunk_upload_real_remux_and_watcher(tmp_path):
     finally:
         cs.shutdown()
         cs.server_close()
+
+
+def test_post_rejects_disallowed_origin_csrf_and_unsafe_slot_assign_and_drive_root_safe_path(tmp_path):
+    cs, base_url, _ = _start_test_server(tmp_path, cors_origins=["https://lms.example.com"])
+    try:
+        # 1) Cross-origin simple POST from disallowed Origin must be rejected with 403 and no PNA header
+        req_csrf = urllib.request.Request(
+            f"{base_url}/ack",
+            data=json.dumps({"event_id": 1}).encode(),
+            method="POST",
+            headers={"Origin": "https://evil.example.org", "Content-Type": "text/plain"},
+        )
+        try:
+            _OPENER.open(req_csrf, timeout=5)
+            assert False, "expected HTTP 403 for disallowed Origin POST"
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+            assert e.headers.get("Access-Control-Allow-Private-Network") is None
+
+        # 2) /slot_assign with staging_path outside allowed_roots must return HTTP 400
+        try:
+            _http_post(
+                f"{base_url}/slot_assign",
+                json.dumps({"slot": 1, "lesson_key": "course_a_L01", "staging_path": str(tmp_path.parent / "escape.webm")}).encode(),
+            )
+            assert False, "expected HTTP 400 for unsafe staging_path on /slot_assign"
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+
+        # 3) Drive root allowed_root (e.g. C:\ or /) must accept child paths
+        drive_root = Path(tmp_path).anchor
+        cs_root = srv_mod.CaptureServer(host="127.0.0.1", port=0, allowed_roots=[drive_root], staging_dir=str(tmp_path))
+        try:
+            assert cs_root.safe_path(str(tmp_path / "child.webm")) is not None
+        finally:
+            cs_root.server_close()
+    finally:
+        cs.shutdown()
+        cs.server_close()
